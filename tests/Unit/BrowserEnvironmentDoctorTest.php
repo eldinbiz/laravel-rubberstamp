@@ -106,11 +106,14 @@ it('passes chromium check when explicitly configured binary exists', function ()
 it('fails chromium check with playwright install suggestion when not found in isolated cache', function () {
     $previousLocal = getenv('LOCALAPPDATA');
     $previousHome = getenv('HOME');
+    $previousBrowsersPath = getenv('PLAYWRIGHT_BROWSERS_PATH');
+    $previousExecutable = getenv('PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH');
     $tempEmptyDir = sys_get_temp_dir().DIRECTORY_SEPARATOR.'empty_cache_'.uniqid();
     @mkdir($tempEmptyDir, 0755, true);
 
     putenv("LOCALAPPDATA={$tempEmptyDir}");
     putenv("HOME={$tempEmptyDir}");
+    putenv('PLAYWRIGHT_BROWSERS_PATH');
     putenv('PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH');
 
     try {
@@ -132,6 +135,18 @@ it('fails chromium check with playwright install suggestion when not found in is
             putenv('HOME');
         }
 
+        if ($previousBrowsersPath !== false) {
+            putenv("PLAYWRIGHT_BROWSERS_PATH={$previousBrowsersPath}");
+        } else {
+            putenv('PLAYWRIGHT_BROWSERS_PATH');
+        }
+
+        if ($previousExecutable !== false) {
+            putenv("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH={$previousExecutable}");
+        } else {
+            putenv('PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH');
+        }
+
         @rmdir($tempEmptyDir);
     }
 });
@@ -139,6 +154,8 @@ it('fails chromium check with playwright install suggestion when not found in is
 it('fails chromium check when cached browser revision is outdated compared to expected revision', function () {
     $previousLocal = getenv('LOCALAPPDATA');
     $previousHome = getenv('HOME');
+    $previousBrowsersPath = getenv('PLAYWRIGHT_BROWSERS_PATH');
+    $previousExecutable = getenv('PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH');
 
     $tempProject = sys_get_temp_dir().DIRECTORY_SEPARATOR.'proj_'.uniqid();
     $tempCache = sys_get_temp_dir().DIRECTORY_SEPARATOR.'cache_'.uniqid();
@@ -149,11 +166,14 @@ it('fails chromium check when cached browser revision is outdated compared to ex
         json_encode(['browsers' => [['name' => 'chromium', 'revision' => '1243']]]),
     );
 
-    $msPlaywright = $tempCache.DIRECTORY_SEPARATOR.'ms-playwright';
+    $msPlaywright = PHP_OS_FAMILY === 'Windows'
+        ? $tempCache.DIRECTORY_SEPARATOR.'ms-playwright'
+        : $tempCache.DIRECTORY_SEPARATOR.'.cache'.DIRECTORY_SEPARATOR.'ms-playwright';
     @mkdir($msPlaywright.DIRECTORY_SEPARATOR.'chromium-1200', 0755, true);
 
     putenv("LOCALAPPDATA={$tempCache}");
     putenv("HOME={$tempCache}");
+    putenv('PLAYWRIGHT_BROWSERS_PATH');
     putenv('PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH');
 
     try {
@@ -177,8 +197,25 @@ it('fails chromium check when cached browser revision is outdated compared to ex
             putenv('HOME');
         }
 
+        if ($previousBrowsersPath !== false) {
+            putenv("PLAYWRIGHT_BROWSERS_PATH={$previousBrowsersPath}");
+        } else {
+            putenv('PLAYWRIGHT_BROWSERS_PATH');
+        }
+
+        if ($previousExecutable !== false) {
+            putenv("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH={$previousExecutable}");
+        } else {
+            putenv('PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH');
+        }
+
         @rmdir($msPlaywright.DIRECTORY_SEPARATOR.'chromium-1200');
         @rmdir($msPlaywright);
+
+        if (PHP_OS_FAMILY !== 'Windows') {
+            @rmdir($tempCache.DIRECTORY_SEPARATOR.'.cache');
+        }
+
         @rmdir($tempCache);
         @unlink($tempProject.DIRECTORY_SEPARATOR.'node_modules'.DIRECTORY_SEPARATOR.'playwright-core'.DIRECTORY_SEPARATOR.'browsers.json');
         @rmdir($tempProject.DIRECTORY_SEPARATOR.'node_modules'.DIRECTORY_SEPARATOR.'playwright-core');
@@ -190,6 +227,8 @@ it('fails chromium check when cached browser revision is outdated compared to ex
 it('passes chromium check when cached browser revision matches expected revision', function () {
     $previousLocal = getenv('LOCALAPPDATA');
     $previousHome = getenv('HOME');
+    $previousBrowsersPath = getenv('PLAYWRIGHT_BROWSERS_PATH');
+    $previousExecutable = getenv('PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH');
 
     $tempProject = sys_get_temp_dir().DIRECTORY_SEPARATOR.'proj_'.uniqid();
     $tempCache = sys_get_temp_dir().DIRECTORY_SEPARATOR.'cache_'.uniqid();
@@ -200,11 +239,14 @@ it('passes chromium check when cached browser revision matches expected revision
         json_encode(['browsers' => [['name' => 'chromium', 'revision' => '1243']]]),
     );
 
-    $msPlaywright = $tempCache.DIRECTORY_SEPARATOR.'ms-playwright';
+    $msPlaywright = PHP_OS_FAMILY === 'Windows'
+        ? $tempCache.DIRECTORY_SEPARATOR.'ms-playwright'
+        : $tempCache.DIRECTORY_SEPARATOR.'.cache'.DIRECTORY_SEPARATOR.'ms-playwright';
     @mkdir($msPlaywright.DIRECTORY_SEPARATOR.'chromium-1243', 0755, true);
 
     putenv("LOCALAPPDATA={$tempCache}");
     putenv("HOME={$tempCache}");
+    putenv('PLAYWRIGHT_BROWSERS_PATH');
     putenv('PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH');
 
     try {
@@ -226,8 +268,25 @@ it('passes chromium check when cached browser revision matches expected revision
             putenv('HOME');
         }
 
+        if ($previousBrowsersPath !== false) {
+            putenv("PLAYWRIGHT_BROWSERS_PATH={$previousBrowsersPath}");
+        } else {
+            putenv('PLAYWRIGHT_BROWSERS_PATH');
+        }
+
+        if ($previousExecutable !== false) {
+            putenv("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH={$previousExecutable}");
+        } else {
+            putenv('PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH');
+        }
+
         @rmdir($msPlaywright.DIRECTORY_SEPARATOR.'chromium-1243');
         @rmdir($msPlaywright);
+
+        if (PHP_OS_FAMILY !== 'Windows') {
+            @rmdir($tempCache.DIRECTORY_SEPARATOR.'.cache');
+        }
+
         @rmdir($tempCache);
         @unlink($tempProject.DIRECTORY_SEPARATOR.'node_modules'.DIRECTORY_SEPARATOR.'playwright-core'.DIRECTORY_SEPARATOR.'browsers.json');
         @rmdir($tempProject.DIRECTORY_SEPARATOR.'node_modules'.DIRECTORY_SEPARATOR.'playwright-core');

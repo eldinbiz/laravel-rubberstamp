@@ -447,9 +447,11 @@ final class BrowserEnvironmentDoctor
 
             foreach ($defaultBins as $binPath) {
                 $dir = dirname($binPath);
+
                 if (! is_dir($dir)) {
                     @mkdir($dir, 0755, true);
                 }
+
                 if (! file_exists($binPath) || ! is_link($binPath)) {
                     @unlink($binPath);
                     @symlink($chromiumPath, $binPath);
