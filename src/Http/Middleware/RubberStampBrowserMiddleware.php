@@ -94,10 +94,10 @@ final class RubberStampBrowserMiddleware
                         $bodyParts = explode("\r\n\r\n", $part, 2);
                         $fileContent = isset($bodyParts[1]) ? rtrim($bodyParts[1], "\r\n") : '';
 
-                        $tempPath = tempnam(sys_get_temp_dir(), 'browser_upload_');
+                        $tempDir = rtrim(sys_get_temp_dir(), '/\\');
+                        $tempPath = $tempDir.DIRECTORY_SEPARATOR.'browser_upload_'.bin2hex(random_bytes(16));
 
-                        if ($tempPath !== false) {
-                            file_put_contents($tempPath, $fileContent);
+                        if (file_put_contents($tempPath, $fileContent) !== false) {
                             $files[$fieldName] = new UploadedFile($tempPath, $filename, $fileType, null, true);
                         }
                     }
