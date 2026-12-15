@@ -18,12 +18,27 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Resolve minimum PHP version
+        id: php
+        shell: bash
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const { require: req = {} } = JSON.parse(fs.readFileSync("composer.json", "utf8"));
+            const constraint = String(req.php || "").replace(/(!=|<=|<)\s*\d+(?:\.\d+)*(?:\.\*)?/g, "");
+            const versions = [...constraint.matchAll(/\b(\d+)(?:\.(\d+))?(?:\.(?:\d+|\*))*/g)]
+              .map((m) => `${m[1]}.${m[2] ?? "0"}`)
+              .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+            if (versions.length === 0) throw new Error(`Unable to parse PHP constraint: ${req.php}`);
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${versions[0]}\n`);
+          '
 
       - name: Setup PHP
-        uses: shivammathur/setup-php@v2
+        uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # v2
         with:
-          php-version: '8.4'
+          php-version: ${{ steps.php.outputs.version }}
           tools: composer:v2
           coverage: none
 
@@ -33,7 +48,7 @@ jobs:
       - name: Check for Uncommitted Credentials & Sensitive Files
         run: |
           echo "Scanning for sensitive keys, credentials, and non-example env files..."
-          EXPOSED=$(find . -maxdepth 3 \( -name ".env*" ! -name "*.example" \) -o -name "*.pem" -o -name "*.key" -o -name "id_rsa*" 2>/dev/null || true)
+          EXPOSED=$(find . \( -path './.git' -o -path './vendor' \) -prune -o \( \( -name ".env*" ! -name "*.example" \) -o -name "*.pem" -o -name "*.key" -o -name "*.p12" -o -name "*.pfx" -o -name "id_rsa*" -o -name "id_ed25519*" \) -print 2>/dev/null || true)
           if [ -n "$EXPOSED" ]; then
             echo "::error::Sensitive files detected in repository: $EXPOSED"
             exit 1
