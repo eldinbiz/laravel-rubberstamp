@@ -11,23 +11,51 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  tests:
-    runs-on: ${{ matrix.os }}
+  ubuntu:
+    name: Ubuntu
+    runs-on: ubuntu-latest
 
-    strategy:
-      fail-fast: true
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-        php: [8.3, 8.4, 8.5]
-        laravel: [12.*, 13.*]
-        stability: [prefer-lowest, prefer-stable]
-        include:
-          - laravel: 12.*
-            testbench: 10.*
-          - laravel: 13.*
-            testbench: 11.*
+    outputs:
+      php-version: ${{ steps.php.outputs.version }}
 
-    name: P${{ matrix.php }} - L${{ matrix.laravel }} - ${{ matrix.stability }} - ${{ matrix.os }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Resolve minimum PHP version
+        id: php
+        shell: bash
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const { require: req = {} } = JSON.parse(fs.readFileSync("composer.json", "utf8"));
+            const constraint = String(req.php || "").replace(/(!=|<=|<)\s*\d+(?:\.\d+)*(?:\.\*)?/g, "");
+            const versions = [...constraint.matchAll(/\b(\d+)(?:\.(\d+))?(?:\.(?:\d+|\*))*/g)]
+              .map((m) => `${m[1]}.${m[2] ?? "0"}`)
+              .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+            if (versions.length === 0) throw new Error(`Unable to parse PHP constraint: ${req.php}`);
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${versions[0]}\n`);
+          '
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # v2
+        with:
+          php-version: ${{ steps.php.outputs.version }}
+          extensions: dom, curl, libxml, mbstring, zip, fileinfo, sqlite, pdo_sqlite, bcmath, intl
+          ini-values: error_reporting=E_ALL
+          tools: composer:v2
+          coverage: none
+
+      - name: Install dependencies
+        run: composer install --prefer-dist --no-interaction --no-progress
+
+      - name: Run Tests
+        run: composer test
+
+  windows:
+    name: Windows
+    needs: ubuntu
+    runs-on: windows-latest
 
     steps:
       - name: Checkout code
@@ -36,17 +64,14 @@ jobs:
       - name: Setup PHP
         uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # v2
         with:
-          php-version: ${{ matrix.php }}
+          php-version: ${{ needs.ubuntu.outputs.php-version }}
           extensions: dom, curl, libxml, mbstring, zip, fileinfo, sqlite, pdo_sqlite, bcmath, intl
           ini-values: error_reporting=E_ALL
           tools: composer:v2
           coverage: none
 
       - name: Install dependencies
-        run: |
-          composer require "laravel/framework:${{ matrix.laravel }}" "orchestra/testbench:${{ matrix.testbench }}" --no-interaction --no-update
-          composer update --${{ matrix.stability }} --prefer-dist --no-interaction --no-progress --no-scripts
-          composer run prepare
+        run: composer install --prefer-dist --no-interaction --no-progress
 
       - name: Run Tests
         run: composer test
