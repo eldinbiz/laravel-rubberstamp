@@ -18,14 +18,33 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Resolve minimum PHP version
+        id: php
+        shell: bash
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const { require: req = {} } = JSON.parse(fs.readFileSync("composer.json", "utf8"));
+            const constraint = String(req.php || "").replace(/(!=|<=|<)\s*\d+(?:\.\d+)*(?:\.\*)?/g, "");
+            const versions = [...constraint.matchAll(/\b(\d+)(?:\.(\d+))?(?:\.(?:\d+|\*))*/g)]
+              .map((m) => `${m[1]}.${m[2] ?? "0"}`)
+              .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+            if (versions.length === 0) throw new Error(`Unable to parse PHP constraint: ${req.php}`);
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${versions[0]}\n`);
+          '
 
       - name: Setup PHP
-        uses: shivammathur/setup-php@v2
+        uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # v2
         with:
-          php-version: '8.4'
+          php-version: ${{ steps.php.outputs.version }}
+          extensions: dom, curl, libxml, mbstring, zip, fileinfo, sqlite, pdo_sqlite, bcmath, intl
           tools: composer:v2
           coverage: none
+
+      - name: Generate Lock File
+        run: composer update --no-install --no-interaction --no-progress --no-scripts
 
       - name: Run Composer Audit
         run: composer audit --locked
