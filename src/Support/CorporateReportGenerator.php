@@ -60,6 +60,10 @@ final class CorporateReportGenerator
      *         test_case: string,
      *         suite: string,
      *         base64: string,
+     *         label?: string,
+     *         kind?: string,
+     *         sequence?: int,
+     *         captured_at?: float,
      *     }>
      * }  $testData
      * @return array{
@@ -117,6 +121,7 @@ final class CorporateReportGenerator
             $suites,
             $data['screenshots'] ?? [],
         );
+        $screenshotGroups = $this->groupScreenshotsByTestCase($suites, $screenshots);
 
         $totalTests = (int) ($data['total_tests'] ?? 0);
         $passedTests = (int) ($data['passed_tests'] ?? 0);
@@ -130,6 +135,7 @@ final class CorporateReportGenerator
             'data' => $data,
             'suites' => $suites,
             'screenshots' => $screenshots,
+            'screenshotGroups' => $screenshotGroups,
             'isPassed' => $isPassed,
             'verdictClass' => $verdictClass,
             'verdictBg' => $verdictBg,
@@ -180,7 +186,11 @@ final class CorporateReportGenerator
         $logoHtml = $this->renderLogoHtml();
         $suitesRows = $this->renderHtmlSuitesRows($suites);
         $detailedCasesHtml = $this->renderHtmlDetailedCases($suites);
-        $screenshotsHtml = $this->renderHtmlScreenshots($screenshots);
+        /** @var array<int, array<string, mixed>> $screenshotGroups */
+        $screenshotGroups = is_array($viewData['screenshotGroups'] ?? null)
+            ? $viewData['screenshotGroups']
+            : $this->groupScreenshotsByTestCase($suites, $screenshots);
+        $screenshotsHtml = $this->renderHtmlScreenshots($screenshotGroups);
         $signoffHtml = $this->renderHtmlSignoff($meta);
 
         $docId = htmlspecialchars((string) $meta['document_id'], ENT_QUOTES, 'UTF-8');
@@ -500,6 +510,57 @@ final class CorporateReportGenerator
             display: block;
         }
 
+        .badge-evidence {
+            background-color: #e0f2fe;
+            color: #0369a1;
+        }
+
+        .badge-step {
+            background-color: #e2e8f0;
+            color: #334155;
+        }
+
+        .badge-final {
+            background-color: #dcfce7;
+            color: #15803d;
+        }
+
+        .screenshot-steps {
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+            margin-top: 8px;
+        }
+
+        .screenshot-step {
+            border: 1px solid var(--border-light);
+            border-radius: 5px;
+            padding: 10px;
+            background: #ffffff;
+        }
+
+        .screenshot-step-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            margin-bottom: 8px;
+            font-size: 12px;
+        }
+
+        .screenshot-step-title {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            font-weight: 600;
+            color: var(--primary);
+        }
+
+        .screenshot-step-file {
+            font-size: 11px;
+            color: var(--text-muted);
+        }
+
         .signoff-section {
             margin-top: 30px;
             page-break-inside: avoid;
@@ -557,7 +618,7 @@ final class CorporateReportGenerator
                 max-width: 100%;
             }
 
-            .signoff-section, .suite-box, .screenshot-item {
+            .signoff-section, .suite-box, .screenshot-step, .screenshot-item-single {
                 page-break-inside: avoid;
             }
         }
@@ -743,7 +804,9 @@ HTML;
                 }
 
                 if ($hasEvidence && $caseId !== '') {
-                    $caseIdHtml = "<a href=\"#evidence-{$caseIdLower}\" class=\"case-evidence-link\" title=\"Jump to visual snapshot evidence\"><code class=\"case-id\" style=\"cursor: pointer;\">{$caseId} <span style=\"font-size: 10px;\">📷</span></code></a>";
+                    $evidenceCount = (int) ($case['evidence_count'] ?? 1);
+                    $cameraText = $evidenceCount > 1 ? "📷 ({$evidenceCount})" : '📷';
+                    $caseIdHtml = "<a href=\"#evidence-{$caseIdLower}\" class=\"case-evidence-link\" title=\"Jump to visual snapshot evidence\"><code class=\"case-id\" style=\"cursor: pointer;\">{$caseId} <span style=\"font-size: 10px;\">{$cameraText}</span></code></a>";
                     $caseNameHtml = "<a href=\"#evidence-{$caseIdLower}\" style=\"margin-left: 8px; font-weight: 500; color: inherit; text-decoration: none;\" title=\"Jump to visual snapshot evidence\">{$caseName}</a>";
                 } else {
                     $caseIdHtml = $caseId !== '' ? "<code class=\"case-id\">{$caseId}</code>" : '';
@@ -780,41 +843,101 @@ HTML;
     }
 
     /**
-     * Render screenshots gallery HTML.
+     * Render grouped screenshots gallery HTML.
      *
-     * @param  array<int, array<string, mixed>>  $screenshots
+     * @param  array<int, array<string, mixed>>  $screenshotGroups
      */
-    private function renderHtmlScreenshots(array $screenshots): string
+    private function renderHtmlScreenshots(array $screenshotGroups): string
     {
-        if (empty($screenshots)) {
+        if (empty($screenshotGroups)) {
             return '';
         }
 
         $items = '';
-        foreach ($screenshots as $shot) {
-            $testCase = htmlspecialchars((string) $shot['test_case'], ENT_QUOTES, 'UTF-8');
-            $suite = htmlspecialchars((string) $shot['suite'], ENT_QUOTES, 'UTF-8');
-            $base64 = (string) $shot['base64'];
-            $caseId = htmlspecialchars((string) ($shot['test_case_id'] ?? ''), ENT_QUOTES, 'UTF-8');
+        foreach ($screenshotGroups as $group) {
+            $testCase = htmlspecialchars((string) ($group['test_case'] ?? ''), ENT_QUOTES, 'UTF-8');
+            $suite = htmlspecialchars((string) ($group['suite'] ?? ''), ENT_QUOTES, 'UTF-8');
+            $caseId = htmlspecialchars((string) ($group['test_case_id'] ?? ''), ENT_QUOTES, 'UTF-8');
             $caseIdLower = strtolower($caseId);
+            /** @var array<int, array<string, mixed>> $shots */
+            $shots = is_array($group['screenshots'] ?? null) ? $group['screenshots'] : [];
+            $count = count($shots);
+
+            if ($count === 0) {
+                continue;
+            }
 
             $anchorAttr = $caseId !== '' ? "id=\"evidence-{$caseIdLower}\"" : '';
             $caseBadge = $caseId !== '' ? "<code class=\"case-id\">{$caseId}</code>" : '';
+            $countBadge = $count > 1 ? "<span class=\"badge badge-evidence\">{$count} Snapshots</span>" : '';
             $backLink = $caseId !== ''
                 ? "<a href=\"#case-{$caseIdLower}\" class=\"back-to-case\" title=\"Return to test case in execution record\">&uarr; Back to Case</a>"
                 : '';
 
+            $headingText = $suite !== '' ? "{$suite} &rarr; {$testCase}" : $testCase;
+            $singleClass = $count === 1 ? ' screenshot-item-single' : '';
+
+            $firstShot = $shots[0];
+            $firstKind = (string) ($firstShot['kind'] ?? 'end_of_test');
+            $firstLabel = (string) ($firstShot['label'] ?? 'Final Snapshot');
+            $isSimpleLegacySingle = $count === 1 && $firstKind === 'end_of_test' && $firstLabel === 'Final Snapshot';
+
+            if ($isSimpleLegacySingle) {
+                $base64 = (string) ($firstShot['base64'] ?? '');
+                $bodyHtml = <<<HTML
+                <div class="screenshot-meta">Visual snapshot evidence captured during browser execution</div>
+                <img src="{$base64}" alt="{$testCase}" class="screenshot-img" />
+HTML;
+            } else {
+                $stepsHtml = '';
+                foreach ($shots as $idx => $shot) {
+                    $stepNumber = (int) ($shot['step_number'] ?? ($idx + 1));
+                    $kind = (string) ($shot['kind'] ?? 'mid_test');
+                    $label = htmlspecialchars((string) ($shot['label'] ?? "Step {$stepNumber}"), ENT_QUOTES, 'UTF-8');
+                    $fileName = htmlspecialchars((string) ($shot['file_name'] ?? ''), ENT_QUOTES, 'UTF-8');
+                    $base64 = (string) ($shot['base64'] ?? '');
+                    $stepAnchor = htmlspecialchars((string) ($shot['evidence_anchor'] ?? ''), ENT_QUOTES, 'UTF-8');
+                    $stepAnchorAttr = $stepAnchor !== '' ? "id=\"{$stepAnchor}\"" : '';
+
+                    $stepBadge = $kind === 'end_of_test'
+                        ? '<span class="badge badge-final">FINAL SNAPSHOT</span>'
+                        : "<span class=\"badge badge-step\">STEP {$stepNumber}</span>";
+
+                    $altAttr = htmlspecialchars("{$testCase} - {$label}", ENT_QUOTES, 'UTF-8');
+
+                    $stepsHtml .= <<<HTML
+                    <div class="screenshot-step" {$stepAnchorAttr}>
+                        <div class="screenshot-step-header">
+                            <div class="screenshot-step-title">
+                                {$stepBadge}
+                                <span>{$label}</span>
+                            </div>
+                            <code class="screenshot-step-file">{$fileName}</code>
+                        </div>
+                        <img src="{$base64}" alt="{$altAttr}" class="screenshot-img" />
+                    </div>
+HTML;
+                }
+
+                $bodyHtml = <<<HTML
+                <div class="screenshot-meta">Chronological visual snapshot evidence captured during browser execution</div>
+                <div class="screenshot-steps">
+                    {$stepsHtml}
+                </div>
+HTML;
+            }
+
             $items .= <<<HTML
-            <div class="screenshot-item" {$anchorAttr}>
+            <div class="screenshot-item{$singleClass}" {$anchorAttr}>
                 <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px;">
-                    <div style="font-weight: 700; font-size: 12px; display: flex; align-items: center; gap: 6px;">
+                    <div style="font-weight: 700; font-size: 12px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
                         {$caseBadge}
-                        <span>{$suite} &rarr; {$testCase}</span>
+                        <span>{$headingText}</span>
+                        {$countBadge}
                     </div>
                     {$backLink}
                 </div>
-                <div class="screenshot-meta">Visual snapshot evidence captured during browser execution</div>
-                <img src="{$base64}" alt="{$testCase}" class="screenshot-img" />
+                {$bodyHtml}
             </div>
 HTML;
         }
@@ -986,49 +1109,36 @@ HTML;
             return [$suites, $screenshots];
         }
 
+        foreach ($suites as $sIdx => $suite) {
+            foreach ($suite['cases'] ?? [] as $cIdx => $case) {
+                if (isset($suites[$sIdx]['cases'][$cIdx]['evidence_count'])) {
+                    $suites[$sIdx]['cases'][$cIdx]['evidence_count'] = 0;
+                }
+            }
+        }
+
         foreach ($screenshots as $shotIdx => $shot) {
             $shotSuite = (string) ($shot['suite'] ?? '');
             $shotCase = (string) ($shot['test_case'] ?? '');
             $matchedCaseId = null;
 
             // 1. Match on suite file/name and case description
-            foreach ($suites as $sIdx => $suite) {
-                $suiteFile = (string) ($suite['file'] ?? '');
-                $suiteName = (string) ($suite['name'] ?? '');
-
-                $suiteMatches = ($suiteFile === $shotSuite)
-                    || ($suiteName === $shotSuite)
-                    || (basename($suiteFile) === basename($shotSuite))
-                    || (str_replace('\\', '/', $suiteName) === str_replace('\\', '/', $shotSuite))
-                    || (str_replace(['-', '_', '\\', '/', '.'], '', strtolower($suiteName)) === str_replace(['-', '_', '\\', '/', '.'], '', strtolower($shotSuite)))
-                    || (str_replace(['-', '_', '\\', '/', '.'], '', strtolower($suiteFile)) === str_replace(['-', '_', '\\', '/', '.'], '', strtolower($shotSuite)));
-
-                if (! $suiteMatches) {
-                    continue;
-                }
-
-                foreach ($suite['cases'] ?? [] as $cIdx => $case) {
-                    $caseName = (string) ($case['name'] ?? '');
-
-                    if ($this->matchesTestCase($caseName, $shotCase)) {
-                        $caseId = (string) ($case['test_case_id'] ?? '');
-
-                        if ($caseId !== '') {
-                            $screenshots[$shotIdx]['test_case_id'] = $caseId;
-                            $screenshots[$shotIdx]['test_case'] = $caseName;
-                            $suites[$sIdx]['cases'][$cIdx]['has_evidence'] = true;
-                            $suites[$sIdx]['cases'][$cIdx]['evidence_id'] = 'evidence-'.strtolower($caseId);
-                            $matchedCaseId = $caseId;
-
-                            break 2;
-                        }
-                    }
-                }
-            }
-
-            // 2. Fallback: match by case description across all suites
-            if ($matchedCaseId === null) {
+            if ($shotSuite !== '') {
                 foreach ($suites as $sIdx => $suite) {
+                    $suiteFile = (string) ($suite['file'] ?? '');
+                    $suiteName = (string) ($suite['name'] ?? '');
+
+                    $suiteMatches = ($suiteFile === $shotSuite)
+                        || ($suiteName === $shotSuite)
+                        || (basename($suiteFile) === basename($shotSuite))
+                        || (str_replace('\\', '/', $suiteName) === str_replace('\\', '/', $shotSuite))
+                        || (str_replace(['-', '_', '\\', '/', '.'], '', strtolower($suiteName)) === str_replace(['-', '_', '\\', '/', '.'], '', strtolower($shotSuite)))
+                        || (str_replace(['-', '_', '\\', '/', '.'], '', strtolower($suiteFile)) === str_replace(['-', '_', '\\', '/', '.'], '', strtolower($shotSuite)));
+
+                    if (! $suiteMatches) {
+                        continue;
+                    }
+
                     foreach ($suite['cases'] ?? [] as $cIdx => $case) {
                         $caseName = (string) ($case['name'] ?? '');
 
@@ -1038,8 +1148,37 @@ HTML;
                             if ($caseId !== '') {
                                 $screenshots[$shotIdx]['test_case_id'] = $caseId;
                                 $screenshots[$shotIdx]['test_case'] = $caseName;
+                                $screenshots[$shotIdx]['suite'] = $suiteFile !== '' ? $suiteFile : $shotSuite;
                                 $suites[$sIdx]['cases'][$cIdx]['has_evidence'] = true;
                                 $suites[$sIdx]['cases'][$cIdx]['evidence_id'] = 'evidence-'.strtolower($caseId);
+                                $suites[$sIdx]['cases'][$cIdx]['evidence_count'] = ((int) ($suites[$sIdx]['cases'][$cIdx]['evidence_count'] ?? 0)) + 1;
+                                $matchedCaseId = $caseId;
+
+                                break 2;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 2. Fallback: match by case description across all suites
+            if ($matchedCaseId === null) {
+                foreach ($suites as $sIdx => $suite) {
+                    $suiteFile = (string) ($suite['file'] ?? '');
+
+                    foreach ($suite['cases'] ?? [] as $cIdx => $case) {
+                        $caseName = (string) ($case['name'] ?? '');
+
+                        if ($this->matchesTestCase($caseName, $shotCase)) {
+                            $caseId = (string) ($case['test_case_id'] ?? '');
+
+                            if ($caseId !== '') {
+                                $screenshots[$shotIdx]['test_case_id'] = $caseId;
+                                $screenshots[$shotIdx]['test_case'] = $caseName;
+                                $screenshots[$shotIdx]['suite'] = $suiteFile !== '' ? $suiteFile : $shotSuite;
+                                $suites[$sIdx]['cases'][$cIdx]['has_evidence'] = true;
+                                $suites[$sIdx]['cases'][$cIdx]['evidence_id'] = 'evidence-'.strtolower($caseId);
+                                $suites[$sIdx]['cases'][$cIdx]['evidence_count'] = ((int) ($suites[$sIdx]['cases'][$cIdx]['evidence_count'] ?? 0)) + 1;
 
                                 break 2;
                             }
@@ -1050,6 +1189,134 @@ HTML;
         }
 
         return [$suites, $screenshots];
+    }
+
+    /**
+     * Group correlated screenshots per test case in chronological execution order.
+     *
+     * @param  array<int, array<string, mixed>>  $suites
+     * @param  array<int, array<string, mixed>>  $screenshots
+     * @return array<int, array{
+     *     test_case_id: string,
+     *     anchor_id: string,
+     *     case_anchor_id: string,
+     *     suite: string,
+     *     test_case: string,
+     *     count: int,
+     *     screenshots: array<int, array<string, mixed>>,
+     * }>
+     */
+    public function groupScreenshotsByTestCase(array $suites, array $screenshots): array
+    {
+        if (empty($screenshots)) {
+            return [];
+        }
+
+        $byCaseId = [];
+        $unmatched = [];
+
+        foreach ($screenshots as $idx => $shot) {
+            $shot['_original_index'] = $idx;
+            $caseId = (string) ($shot['test_case_id'] ?? '');
+
+            if ($caseId !== '') {
+                $byCaseId[$caseId][] = $shot;
+            } else {
+                $unmatched[] = $shot;
+            }
+        }
+
+        $groups = [];
+
+        foreach ($suites as $suite) {
+            $suiteFile = (string) ($suite['file'] ?? '');
+
+            foreach ($suite['cases'] ?? [] as $case) {
+                $caseId = (string) ($case['test_case_id'] ?? '');
+
+                if ($caseId === '' || empty($byCaseId[$caseId])) {
+                    continue;
+                }
+
+                $items = $byCaseId[$caseId];
+                usort($items, static function (array $a, array $b): int {
+                    $kindA = (string) ($a['kind'] ?? 'end_of_test') === 'end_of_test' ? 1 : 0;
+                    $kindB = (string) ($b['kind'] ?? 'end_of_test') === 'end_of_test' ? 1 : 0;
+
+                    if ($kindA !== $kindB) {
+                        return $kindA <=> $kindB;
+                    }
+
+                    $seqA = (int) ($a['sequence'] ?? $a['_original_index']);
+                    $seqB = (int) ($b['sequence'] ?? $b['_original_index']);
+
+                    if ($seqA !== $seqB) {
+                        return $seqA <=> $seqB;
+                    }
+
+                    return ((int) $a['_original_index']) <=> ((int) $b['_original_index']);
+                });
+
+                $caseIdLower = strtolower($caseId);
+                $normalizedItems = [];
+
+                foreach ($items as $stepIdx => $item) {
+                    $stepNumber = $stepIdx + 1;
+                    $kind = (string) ($item['kind'] ?? 'end_of_test');
+                    $label = (string) ($item['label'] ?? ($kind === 'end_of_test' ? 'Final Snapshot' : (string) ($item['file_name'] ?? "Step {$stepNumber}")));
+                    unset($item['_original_index']);
+
+                    $item['kind'] = $kind;
+                    $item['label'] = $label;
+                    $item['step_number'] = $stepNumber;
+                    $item['evidence_anchor'] = "evidence-{$caseIdLower}-step-{$stepNumber}";
+
+                    $normalizedItems[] = $item;
+                }
+
+                $groups[] = [
+                    'test_case_id' => $caseId,
+                    'anchor_id' => "evidence-{$caseIdLower}",
+                    'case_anchor_id' => "case-{$caseIdLower}",
+                    'suite' => $suiteFile,
+                    'test_case' => (string) ($case['name'] ?? ''),
+                    'count' => count($normalizedItems),
+                    'screenshots' => $normalizedItems,
+                ];
+            }
+        }
+
+        if (! empty($unmatched)) {
+            $normalizedUnmatched = [];
+
+            foreach ($unmatched as $idx => $item) {
+                $stepNumber = $idx + 1;
+                $kind = (string) ($item['kind'] ?? 'mid_test');
+                $label = (string) ($item['label'] ?? (string) ($item['file_name'] ?? "Snapshot {$stepNumber}"));
+                unset($item['_original_index']);
+
+                $item['kind'] = $kind;
+                $item['label'] = $label;
+                $item['step_number'] = $stepNumber;
+                $item['evidence_anchor'] = '';
+
+                $normalizedUnmatched[] = $item;
+            }
+
+            foreach ($normalizedUnmatched as $item) {
+                $groups[] = [
+                    'test_case_id' => '',
+                    'anchor_id' => '',
+                    'case_anchor_id' => '',
+                    'suite' => (string) ($item['suite'] ?? ''),
+                    'test_case' => (string) ($item['test_case'] ?? ($item['file_name'] ?? 'Captured Snapshot')),
+                    'count' => 1,
+                    'screenshots' => [$item],
+                ];
+            }
+        }
+
+        return $groups;
     }
 
     /**

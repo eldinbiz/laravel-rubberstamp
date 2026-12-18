@@ -73,8 +73,8 @@ Always use the canonical `rubberstamp:*` commands:
    - `--force-kill-orphans`: Automatically terminate lingering Playwright processes without interactive confirmation (recommended for CI/CD pipelines).
    - `--skip-orphan-check`: Skip checking for lingering Playwright processes.
    - `--selected-test-suite`: Interactively select one or more browser test classes or suites using terminal checkboxes.
-   - Captures isolated per-test visual snapshots into `doctest-reports/browser-test-log/<run>/<Suite>/<slug>.png`.
-   - Embeds visual evidence as base64 images directly into the standalone HTML report (`doctest-reports/browser_test_<timestamp>.html`).
+   - Captures isolated per-test end-of-test snapshots and automatically archives any native Pest mid-test captures (`$page->screenshot()`, `$page->screenshotElement()`) into `doctest-reports/browser-test-log/<run>/<Suite>/` with `.rubberstamp-captures` step manifests.
+   - Embeds all visual evidence per test case chronologically as base64 images directly into the standalone HTML report (`doctest-reports/browser_test_<timestamp>.html`), displaying step badges and `📷 (N)` counts.
    - Accepts all metadata and sign-off flags (`--document-id`, `--sop`, `--author`, `--reviewed-by`, `--approved-by`, `--acknowledged-by`, `-i`, `--no-doc`).
 
 4. **Standalone Document Compiler**:
@@ -122,6 +122,8 @@ php artisan vendor:publish --tag="rubberstamp"
 - `RUBBERSTAMP_AUTHOR_NAME`: Default author / tester name.
 - `RUBBERSTAMP_LOGO_PATH`: Path to company logo image embedded in report headers.
 - `RUBBERSTAMP_REPORT_VIEW`: Custom Blade view template (default: `rubberstamp::report`).
+- `RUBBERSTAMP_CAPTURE_END_OF_TEST_SNAPSHOT`: Automatically capture a final snapshot at the end of each browser test (default: `true`).
+- `RUBBERSTAMP_EMBED_MID_TEST_SCREENSHOTS`: Discover and embed native Pest mid-test screenshots into reports (default: `true`).
 - `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`: Custom Chromium binary path for Playwright.
 
 ## References

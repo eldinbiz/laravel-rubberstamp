@@ -45,6 +45,10 @@ final class PestLogParser
      *         test_case: string,
      *         suite: string,
      *         base64: string,
+     *         label: string,
+     *         kind: string,
+     *         sequence: int,
+     *         captured_at: float,
      *     }>
      * }
      */
@@ -375,7 +379,7 @@ final class PestLogParser
     }
 
     /**
-     * Scan directory for snapshots and match with test suites and cases.
+     * Scan directory for snapshots (manifests first, then untracked PNG fallback) and match with test suites.
      *
      * @param  array<int, array<string, mixed>>  $suites
      * @return array<int, array{
@@ -385,38 +389,170 @@ final class PestLogParser
      *     test_case: string,
      *     suite: string,
      *     base64: string,
+     *     label: string,
+     *     kind: string,
+     *     sequence: int,
+     *     captured_at: float,
      * }>
      */
     private function collectScreenshots(string $snapshotDir, array $suites): array
     {
         $results = [];
+        $coveredPaths = [];
+        $normalizedRoot = rtrim(str_replace('\\', '/', $snapshotDir), '/');
+
+        // 1. Manifest-first collection from .rubberstamp-captures/*.json
+        $manifestDir = rtrim($snapshotDir, '/\\').DIRECTORY_SEPARATOR.'.rubberstamp-captures';
+
+        if (is_dir($manifestDir)) {
+            $manifestFiles = glob($manifestDir.DIRECTORY_SEPARATOR.'*.json');
+
+            if (is_array($manifestFiles)) {
+                sort($manifestFiles, SORT_NATURAL);
+
+                foreach ($manifestFiles as $manifestFile) {
+                    $raw = @file_get_contents($manifestFile);
+
+                    if (! is_string($raw) || $raw === '') {
+                        continue;
+                    }
+
+                    $manifest = json_decode($raw, true);
+
+                    if (! is_array($manifest) || ! isset($manifest['screenshots']) || ! is_array($manifest['screenshots'])) {
+                        continue;
+                    }
+
+                    $manifestSuite = (string) ($manifest['suite'] ?? '');
+                    $manifestSubDir = (string) ($manifest['sub_dir'] ?? '');
+                    $manifestCase = (string) ($manifest['test_case'] ?? '');
+                    $matchedSuite = $this->resolveManifestSuite($manifestSuite, $manifestSubDir, $suites);
+
+                    foreach ($manifest['screenshots'] as $entry) {
+                        if (! is_array($entry)) {
+                            continue;
+                        }
+
+                        $relPath = ltrim(str_replace('\\', '/', (string) ($entry['relative_path'] ?? '')), '/');
+
+                        if ($relPath === '') {
+                            continue;
+                        }
+
+                        $absPath = rtrim($snapshotDir, '/\\').DIRECTORY_SEPARATOR.str_replace('/', DIRECTORY_SEPARATOR, $relPath);
+
+                        if (! is_file($absPath)) {
+                            continue;
+                        }
+
+                        $fileData = @file_get_contents($absPath);
+
+                        if ($fileData === false) {
+                            continue;
+                        }
+
+                        $coveredPaths[$relPath] = true;
+                        $kind = (string) ($entry['kind'] ?? 'mid_test');
+                        $label = (string) ($entry['label'] ?? ($kind === 'end_of_test' ? 'Final Snapshot' : 'Mid-Test Snapshot'));
+
+                        $results[] = [
+                            'file_name' => (string) ($entry['file_name'] ?? basename($absPath)),
+                            'relative_path' => $relPath,
+                            'absolute_path' => $absPath,
+                            'test_case' => $manifestCase !== '' ? $manifestCase : $this->slugToDescription(pathinfo($absPath, PATHINFO_FILENAME)),
+                            'suite' => $matchedSuite,
+                            'base64' => 'data:image/png;base64,'.base64_encode($fileData),
+                            'label' => $label,
+                            'kind' => $kind,
+                            'sequence' => (int) ($entry['sequence'] ?? (count($results) + 1)),
+                            'captured_at' => (float) ($entry['captured_at'] ?? 0.0),
+                        ];
+                    }
+                }
+            }
+        }
+
+        // 2. Fallback directory scan for unmanifested PNGs (ignoring manifests, ImageDiffView, and Sliders)
         $files = $this->scanDirectoryRecursively($snapshotDir, 'png');
+        $fallbackSequence = count($results);
 
         foreach ($files as $filePath) {
-            $fileName = basename($filePath);
-            $subfolder = basename(dirname($filePath));
+            $normalizedPath = str_replace('\\', '/', $filePath);
+            $relFromRoot = str_starts_with($normalizedPath, $normalizedRoot.'/')
+                ? substr($normalizedPath, strlen($normalizedRoot) + 1)
+                : basename($filePath);
 
-            $testCaseDescription = $this->slugToDescription(pathinfo($fileName, PATHINFO_FILENAME));
-            $matchedSuite = $this->findSuiteForSubfolder($subfolder, $suites);
+            if (isset($coveredPaths[$relFromRoot])) {
+                continue;
+            }
+
+            $fileName = basename($filePath);
+            $hasSubfolder = str_contains($relFromRoot, '/');
+            $subfolder = $hasSubfolder ? explode('/', $relFromRoot)[0] : '';
+
+            $stem = pathinfo($fileName, PATHINFO_FILENAME);
+            $testCaseDescription = $this->slugToDescription($stem);
+            $matchedSuite = $hasSubfolder ? $this->findSuiteForSubfolder($subfolder, $suites) : '';
 
             $fileData = @file_get_contents($filePath);
             $base64 = $fileData !== false ? 'data:image/png;base64,'.base64_encode($fileData) : '';
+            $mtime = @filemtime($filePath);
+            $fallbackSequence++;
+
+            $isEndSnapshot = $hasSubfolder && ! str_contains($stem, '__step_');
 
             $results[] = [
                 'file_name' => $fileName,
-                'relative_path' => $subfolder.'/'.$fileName,
+                'relative_path' => $relFromRoot,
                 'absolute_path' => $filePath,
                 'test_case' => $testCaseDescription,
                 'suite' => $matchedSuite,
                 'base64' => $base64,
+                'label' => $isEndSnapshot ? 'Final Snapshot' : $stem,
+                'kind' => $isEndSnapshot ? 'end_of_test' : 'mid_test',
+                'sequence' => $fallbackSequence,
+                'captured_at' => $mtime !== false ? (float) $mtime : 0.0,
             ];
         }
+
+        usort($results, static function (array $a, array $b): int {
+            return $a['sequence'] <=> $b['sequence'];
+        });
 
         return $results;
     }
 
     /**
-     * Recursively find files matching extension.
+     * Resolve suite file path from manifest suite metadata.
+     *
+     * @param  array<int, array<string, mixed>>  $suites
+     */
+    private function resolveManifestSuite(string $manifestSuite, string $manifestSubDir, array $suites): string
+    {
+        $normalizedManifest = str_replace('\\', '/', $manifestSuite);
+
+        foreach ($suites as $suite) {
+            $suiteFile = (string) ($suite['file'] ?? '');
+            $suiteName = (string) ($suite['name'] ?? '');
+
+            if (
+                $suiteFile === $normalizedManifest
+                || $suiteName === $manifestSuite
+                || basename($suiteFile) === basename($normalizedManifest)
+            ) {
+                return $suiteFile;
+            }
+        }
+
+        if ($manifestSubDir !== '' && $suites !== []) {
+            return $this->findSuiteForSubfolder($manifestSubDir, $suites);
+        }
+
+        return $manifestSuite;
+    }
+
+    /**
+     * Recursively find files matching extension while excluding internal directories.
      *
      * @return array<int, string>
      */
@@ -435,6 +571,10 @@ final class PestLogParser
 
         foreach ($items as $item) {
             if ($item === '.' || $item === '..') {
+                continue;
+            }
+
+            if (in_array($item, ['.rubberstamp-captures', 'ImageDiffView', 'Sliders'], true)) {
                 continue;
             }
 

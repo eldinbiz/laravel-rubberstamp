@@ -67,6 +67,21 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Browser Screenshot Capture Behavior
+    |--------------------------------------------------------------------------
+    |
+    | Controls how rubberstamp:browser captures and embeds visual snapshots:
+    | - capture_end_of_test_snapshot: Automatically capture a final snapshot at
+    |   the end of each browser test (in addition to any mid-test captures).
+    | - embed_mid_test_screenshots: Discover and embed mid-test screenshots
+    |   captured via Pest's $page->screenshot() and $page->screenshotElement().
+    |
+    */
+    'capture_end_of_test_snapshot' => (bool) env('RUBBERSTAMP_CAPTURE_END_OF_TEST_SNAPSHOT', true),
+    'embed_mid_test_screenshots' => (bool) env('RUBBERSTAMP_EMBED_MID_TEST_SCREENSHOTS', true),
+
+    /*
+    |--------------------------------------------------------------------------
     | Pest Binary Path
     |--------------------------------------------------------------------------
     |

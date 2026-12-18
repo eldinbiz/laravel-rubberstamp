@@ -618,3 +618,319 @@ it('publishes blade views using the rubberstamp-views publish tag', function () 
 
     @rmdir($publishedPath);
 });
+
+it('parses .rubberstamp-captures manifests and avoids suite misattribution on root fallback pngs', function () {
+    $tmpDir = sys_get_temp_dir().DIRECTORY_SEPARATOR.'rubberstamp_parser_manifest_'.uniqid();
+    $subDir = $tmpDir.DIRECTORY_SEPARATOR.'Tests-Browser-CheckoutTest';
+    $manifestDir = $tmpDir.DIRECTORY_SEPARATOR.'.rubberstamp-captures';
+    $diffDir = $tmpDir.DIRECTORY_SEPARATOR.'ImageDiffView';
+    $slidersDir = $tmpDir.DIRECTORY_SEPARATOR.'Sliders';
+
+    mkdir($subDir, 0755, true);
+    mkdir($manifestDir, 0755, true);
+    mkdir($diffDir, 0755, true);
+    mkdir($slidersDir, 0755, true);
+
+    $tinyPng = (string) base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', true);
+    file_put_contents($subDir.DIRECTORY_SEPARATOR.'completes_checkout__step_01_01_cart.png', $tinyPng.'1');
+    file_put_contents($subDir.DIRECTORY_SEPARATOR.'completes_checkout__step_02_02_applied.png', $tinyPng.'2');
+    file_put_contents($subDir.DIRECTORY_SEPARATOR.'completes_checkout.png', $tinyPng.'3');
+    file_put_contents($tmpDir.DIRECTORY_SEPARATOR.'untracked_root_shot.png', $tinyPng.'4');
+    file_put_contents($diffDir.DIRECTORY_SEPARATOR.'ignored_diff.png', $tinyPng.'5');
+    file_put_contents($slidersDir.DIRECTORY_SEPARATOR.'ignored_slider.png', $tinyPng.'6');
+
+    file_put_contents($manifestDir.DIRECTORY_SEPARATOR.'000001_test.json', json_encode([
+        'suite' => 'tests/Browser/CheckoutTest.php',
+        'suite_class' => 'Tests\Browser\CheckoutTest',
+        'sub_dir' => 'Tests-Browser-CheckoutTest',
+        'test_case' => 'completes checkout',
+        'test_slug' => 'completes_checkout',
+        'screenshots' => [
+            [
+                'file_name' => 'completes_checkout__step_01_01_cart.png',
+                'relative_path' => 'Tests-Browser-CheckoutTest/completes_checkout__step_01_01_cart.png',
+                'label' => '01-cart',
+                'kind' => 'mid_test',
+                'sequence' => 1,
+                'captured_at' => 1000.1,
+            ],
+            [
+                'file_name' => 'completes_checkout__step_02_02_applied.png',
+                'relative_path' => 'Tests-Browser-CheckoutTest/completes_checkout__step_02_02_applied.png',
+                'label' => '02-applied',
+                'kind' => 'mid_test',
+                'sequence' => 2,
+                'captured_at' => 1000.2,
+            ],
+            [
+                'file_name' => 'completes_checkout.png',
+                'relative_path' => 'Tests-Browser-CheckoutTest/completes_checkout.png',
+                'label' => 'Final Snapshot',
+                'kind' => 'end_of_test',
+                'sequence' => 3,
+                'captured_at' => 1000.3,
+            ],
+        ],
+    ], JSON_PRETTY_PRINT));
+
+    $sampleLog = <<<'LOG'
+ PASS  Tests\Browser\CheckoutTest
+✓ completes checkout 1.25s
+
+Tests:  1 passed (4 assertions)
+Duration: 1.25s
+LOG;
+
+    $parsed = (new PestLogParser)->parse($sampleLog, $tmpDir);
+
+    expect($parsed['screenshots'])->toHaveCount(4)
+        ->and($parsed['screenshots'][0]['suite'])->toBe($parsed['suites'][0]['file'])
+        ->and($parsed['screenshots'][0]['test_case'])->toBe('completes checkout')
+        ->and($parsed['screenshots'][0]['label'])->toBe('01-cart')
+        ->and($parsed['screenshots'][0]['kind'])->toBe('mid_test')
+        ->and($parsed['screenshots'][1]['label'])->toBe('02-applied')
+        ->and($parsed['screenshots'][2]['label'])->toBe('Final Snapshot')
+        ->and($parsed['screenshots'][2]['kind'])->toBe('end_of_test')
+        ->and($parsed['screenshots'][3]['file_name'])->toBe('untracked_root_shot.png')
+        ->and($parsed['screenshots'][3]['suite'])->toBe('');
+
+    $cleanup = static function (string $dir) use (&$cleanup): void {
+        foreach (scandir($dir) ?: [] as $item) {
+            if ($item === '.' || $item === '..') {
+                continue;
+            }
+            $p = $dir.DIRECTORY_SEPARATOR.$item;
+            is_dir($p) ? $cleanup($p) : @unlink($p);
+        }
+        @rmdir($dir);
+    };
+    $cleanup($tmpDir);
+});
+
+it('groups multiple mid-test and end-of-test screenshots per test case with step badges and camera count', function () {
+    $tmpDir = sys_get_temp_dir().DIRECTORY_SEPARATOR.'doctest_grouped_'.uniqid();
+    mkdir($tmpDir, 0755, true);
+
+    config([
+        'rubberstamp.reports_dir' => 'reports',
+    ]);
+
+    $generator = new CorporateReportGenerator($tmpDir);
+
+    $metadata = [
+        'run_name' => 'browser_test_20261218_010000',
+        'document_id' => 'UAT-20261218_010000',
+        'document_id_prefix' => 'UAT-',
+        'sop' => 'SOP-QA-010',
+        'author' => 'QA Engineer',
+        'executed_at' => '2026-12-18 01:00:00 UTC',
+        'company_name' => 'Acme Corp',
+        'classification' => 'INTERNAL',
+        'git' => ['branch' => 'main', 'commit' => 'deadbeef'],
+        'runtime_stack' => 'PHP 8.3 / Laravel 12',
+        'reviewed_by' => [],
+        'approved_by' => [],
+        'acknowledged_by' => [],
+    ];
+
+    $testData = [
+        'verdict' => 'PASSED',
+        'total_tests' => 2,
+        'passed_tests' => 2,
+        'failed_tests' => 0,
+        'total_assertions' => 6,
+        'duration' => '2.40s',
+        'suites' => [
+            [
+                'name' => 'Tests\Browser\CheckoutTest',
+                'file' => 'tests/Browser/CheckoutTest.php',
+                'status' => 'PASSED',
+                'total' => 2,
+                'passed' => 2,
+                'failed' => 0,
+                'duration' => '2.40s',
+                'cases' => [
+                    [
+                        'name' => 'completes multi-step checkout',
+                        'status' => 'PASSED',
+                        'duration' => '1.80s',
+                        'assertions' => 4,
+                        'failure' => null,
+                    ],
+                    [
+                        'name' => 'shows empty cart message',
+                        'status' => 'PASSED',
+                        'duration' => '0.60s',
+                        'assertions' => 2,
+                        'failure' => null,
+                    ],
+                ],
+            ],
+        ],
+        'screenshots' => [
+            [
+                'file_name' => 'completes_multi_step_checkout.png',
+                'relative_path' => 'Tests-Browser-CheckoutTest/completes_multi_step_checkout.png',
+                'absolute_path' => '/tmp/completes_multi_step_checkout.png',
+                'test_case' => 'completes multi-step checkout',
+                'suite' => 'tests/Browser/CheckoutTest.php',
+                'base64' => 'data:image/png;base64,FINAL1',
+                'label' => 'Final Snapshot',
+                'kind' => 'end_of_test',
+                'sequence' => 3,
+            ],
+            [
+                'file_name' => 'completes_multi_step_checkout__step_01_01_cart.png',
+                'relative_path' => 'Tests-Browser-CheckoutTest/completes_multi_step_checkout__step_01_01_cart.png',
+                'absolute_path' => '/tmp/step1.png',
+                'test_case' => 'completes multi-step checkout',
+                'suite' => 'tests/Browser/CheckoutTest.php',
+                'base64' => 'data:image/png;base64,STEP1',
+                'label' => '01-cart-summary',
+                'kind' => 'mid_test',
+                'sequence' => 1,
+            ],
+            [
+                'file_name' => 'completes_multi_step_checkout__step_02_02_totals.png',
+                'relative_path' => 'Tests-Browser-CheckoutTest/completes_multi_step_checkout__step_02_02_totals.png',
+                'absolute_path' => '/tmp/step2.png',
+                'test_case' => 'completes multi-step checkout',
+                'suite' => 'tests/Browser/CheckoutTest.php',
+                'base64' => 'data:image/png;base64,STEP2',
+                'label' => '02-discount-applied',
+                'kind' => 'mid_test',
+                'sequence' => 2,
+            ],
+            [
+                'file_name' => 'shows_empty_cart_message.png',
+                'relative_path' => 'Tests-Browser-CheckoutTest/shows_empty_cart_message.png',
+                'absolute_path' => '/tmp/empty.png',
+                'test_case' => 'shows empty cart message',
+                'suite' => 'tests/Browser/CheckoutTest.php',
+                'base64' => 'data:image/png;base64,EMPTYFINAL',
+                'label' => 'Final Snapshot',
+                'kind' => 'end_of_test',
+                'sequence' => 4,
+            ],
+        ],
+    ];
+
+    $report = $generator->generate($metadata, $testData);
+    $html = (string) file_get_contents($report['html_path']);
+
+    // Section 4: multi-shot case shows 📷 (3), single-shot case preserves 📷
+    expect($html)->toContain('UAT-CASE-1 <span style="font-size: 10px;">📷 (3)</span>')
+        ->and($html)->toContain('UAT-CASE-2 <span style="font-size: 10px;">📷</span>');
+
+    // Section 5: single grouped container for UAT-CASE-1 with chronological step badges
+    expect(substr_count($html, 'id="evidence-uat-case-1"'))->toBe(1)
+        ->and($html)->toContain('3 Snapshots')
+        ->and($html)->toContain('STEP 1')
+        ->and($html)->toContain('01-cart-summary')
+        ->and($html)->toContain('STEP 2')
+        ->and($html)->toContain('02-discount-applied')
+        ->and($html)->toContain('FINAL SNAPSHOT')
+        ->and($html)->toContain('id="evidence-uat-case-1-step-1"')
+        ->and($html)->toContain('id="evidence-uat-case-1-step-2"')
+        ->and($html)->toContain('id="evidence-uat-case-1-step-3"');
+
+    // Verify chronological order in rendered HTML
+    $posStep1 = strpos($html, '01-cart-summary');
+    $posStep2 = strpos($html, '02-discount-applied');
+    $posFinal = strpos($html, 'FINAL SNAPSHOT');
+    expect($posStep1)->not->toBeFalse()
+        ->and($posStep2)->not->toBeFalse()
+        ->and($posFinal)->not->toBeFalse()
+        ->and($posStep1)->toBeLessThan($posStep2)
+        ->and($posStep2)->toBeLessThan($posFinal);
+
+    @unlink($report['html_path']);
+    @rmdir(dirname($report['html_path']));
+    @rmdir($tmpDir);
+});
+
+it('recompiles grouped mid-test screenshots via rubberstamp:document', function () {
+    $runName = 'browser_test_'.uniqid();
+    $resultsDir = 'doctest-reports/test-browser-doc-'.uniqid();
+    $reportsDir = 'doctest-reports/test-reports-doc-'.uniqid();
+
+    config([
+        'rubberstamp.results_dir' => $resultsDir,
+        'rubberstamp.reports_dir' => $reportsDir,
+    ]);
+
+    $runDir = base_path($resultsDir.DIRECTORY_SEPARATOR.$runName);
+    $subDir = $runDir.DIRECTORY_SEPARATOR.'Tests-Browser-OrderTest';
+    $manifestDir = $runDir.DIRECTORY_SEPARATOR.'.rubberstamp-captures';
+    mkdir($subDir, 0755, true);
+    mkdir($manifestDir, 0755, true);
+
+    $tinyPng = (string) base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', true);
+    file_put_contents($subDir.DIRECTORY_SEPARATOR.'places_order__step_01_form.png', $tinyPng.'a');
+    file_put_contents($subDir.DIRECTORY_SEPARATOR.'places_order.png', $tinyPng.'b');
+
+    file_put_contents($manifestDir.DIRECTORY_SEPARATOR.'000001_order.json', json_encode([
+        'suite' => 'tests/Browser/OrderTest.php',
+        'suite_class' => 'Tests\Browser\OrderTest',
+        'sub_dir' => 'Tests-Browser-OrderTest',
+        'test_case' => 'places order',
+        'test_slug' => 'places_order',
+        'screenshots' => [
+            [
+                'file_name' => 'places_order__step_01_form.png',
+                'relative_path' => 'Tests-Browser-OrderTest/places_order__step_01_form.png',
+                'label' => 'order-form',
+                'kind' => 'mid_test',
+                'sequence' => 1,
+                'captured_at' => 100.1,
+            ],
+            [
+                'file_name' => 'places_order.png',
+                'relative_path' => 'Tests-Browser-OrderTest/places_order.png',
+                'label' => 'Final Snapshot',
+                'kind' => 'end_of_test',
+                'sequence' => 2,
+                'captured_at' => 100.2,
+            ],
+        ],
+    ], JSON_PRETTY_PRINT));
+
+    $logPath = base_path($resultsDir.DIRECTORY_SEPARATOR.$runName.'.log');
+    file_put_contents($logPath, <<<'LOG'
+ PASS  Tests\Browser\OrderTest
+✓ places order 0.80s
+
+Tests:  1 passed (2 assertions)
+Duration: 0.80s
+LOG);
+
+    $this->artisan('rubberstamp:document', [
+        'run' => $runName,
+        '--document-id' => 'DOC-ORD',
+    ])->assertExitCode(0);
+
+    $generatedHtml = base_path($reportsDir.DIRECTORY_SEPARATOR.$runName.'.html');
+    expect(file_exists($generatedHtml))->toBeTrue();
+
+    $html = (string) file_get_contents($generatedHtml);
+    expect($html)->toContain('DOC-ORD-CASE-1 <span style="font-size: 10px;">📷 (2)</span>')
+        ->and($html)->toContain('order-form')
+        ->and($html)->toContain('FINAL SNAPSHOT');
+
+    $cleanup = static function (string $dir) use (&$cleanup): void {
+        if (! is_dir($dir)) {
+            return;
+        }
+        foreach (scandir($dir) ?: [] as $item) {
+            if ($item === '.' || $item === '..') {
+                continue;
+            }
+            $p = $dir.DIRECTORY_SEPARATOR.$item;
+            is_dir($p) ? $cleanup($p) : @unlink($p);
+        }
+        @rmdir($dir);
+    };
+
+    $cleanup(base_path($resultsDir));
+    $cleanup(base_path($reportsDir));
+});

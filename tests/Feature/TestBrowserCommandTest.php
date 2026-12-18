@@ -85,7 +85,9 @@ it('exposes the default package configurations', function () {
         ->and(config('rubberstamp.test_log_dir'))->toBe('doctest-reports/test-log')
         ->and(config('rubberstamp.memory_limit'))->toBe('1024M')
         ->and(config('rubberstamp.idle_timeout'))->toBe(90)
-        ->and(config('rubberstamp.cleanup_snapshots_on_failure'))->toBeTrue();
+        ->and(config('rubberstamp.cleanup_snapshots_on_failure'))->toBeTrue()
+        ->and(config('rubberstamp.capture_end_of_test_snapshot'))->toBeTrue()
+        ->and(config('rubberstamp.embed_mid_test_screenshots'))->toBeTrue();
 });
 
 it('resolves browser test artifacts inside results_dir', function () {
@@ -140,4 +142,58 @@ it('accepts --skip-orphan-check and --force-kill-orphans flags during execution'
         '--pest-path' => '/nonexistent/path/to/pest',
     ])
         ->assertExitCode(1);
+});
+
+it('syncs only untracked png screenshots while skipping manifested and internal pest folders', function () {
+    $tmpBase = sys_get_temp_dir().DIRECTORY_SEPARATOR.'rubberstamp_sync_'.uniqid();
+    $sourceDir = $tmpBase.DIRECTORY_SEPARATOR.'source';
+    $targetDir = $tmpBase.DIRECTORY_SEPARATOR.'target';
+    $manifestDir = $targetDir.DIRECTORY_SEPARATOR.'.rubberstamp-captures';
+
+    mkdir($sourceDir.DIRECTORY_SEPARATOR.'ImageDiffView', 0755, true);
+    mkdir($sourceDir.DIRECTORY_SEPARATOR.'Sliders', 0755, true);
+    mkdir($manifestDir, 0755, true);
+
+    $trackedBytes = 'tracked-png-bytes';
+    $trackedFile = $sourceDir.DIRECTORY_SEPARATOR.'tracked-step.png';
+    $untrackedFile = $sourceDir.DIRECTORY_SEPARATOR.'untracked-step.png';
+    file_put_contents($trackedFile, $trackedBytes);
+    file_put_contents($untrackedFile, 'untracked-png-bytes');
+    file_put_contents($sourceDir.DIRECTORY_SEPARATOR.'ImageDiffView'.DIRECTORY_SEPARATOR.'diff.png', 'diff');
+    file_put_contents($sourceDir.DIRECTORY_SEPARATOR.'Sliders'.DIRECTORY_SEPARATOR.'slider.png', 'slider');
+
+    file_put_contents($manifestDir.DIRECTORY_SEPARATOR.'000001_test.json', json_encode([
+        'screenshots' => [
+            [
+                'source_relative_path' => 'tracked-step.png',
+                'source_sha1' => hash('sha256', $trackedBytes),
+            ],
+        ],
+    ]));
+
+    $command = Artisan::all()['rubberstamp:browser'];
+    $method = new ReflectionMethod($command, 'syncUntrackedScreenshots');
+    $method->setAccessible(true);
+    $method->invoke($command, $sourceDir, $targetDir);
+
+    expect(file_exists($targetDir.DIRECTORY_SEPARATOR.'tracked-step.png'))->toBeFalse()
+        ->and(file_exists($targetDir.DIRECTORY_SEPARATOR.'untracked-step.png'))->toBeTrue()
+        ->and(file_exists($targetDir.DIRECTORY_SEPARATOR.'ImageDiffView'.DIRECTORY_SEPARATOR.'diff.png'))->toBeFalse()
+        ->and(file_exists($targetDir.DIRECTORY_SEPARATOR.'Sliders'.DIRECTORY_SEPARATOR.'slider.png'))->toBeFalse();
+
+    $cleanup = static function (string $dir) use (&$cleanup): void {
+        if (! is_dir($dir)) {
+            return;
+        }
+        foreach (scandir($dir) ?: [] as $item) {
+            if ($item === '.' || $item === '..') {
+                continue;
+            }
+            $p = $dir.DIRECTORY_SEPARATOR.$item;
+            is_dir($p) ? $cleanup($p) : @unlink($p);
+        }
+        @rmdir($dir);
+    };
+
+    $cleanup($tmpBase);
 });

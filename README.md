@@ -138,6 +138,25 @@ php artisan rubberstamp:browser \
     --approved-by="Jane,Technical Lead|CTO"
 ```
 
+#### Mid-Test Screenshots & Multi-Step Evidence
+
+In addition to capturing a final snapshot at the end of every test, `rubberstamp:browser` automatically discovers and embeds mid-test screenshots taken with Pest's native `$page->screenshot()` and `$page->screenshotElement()` methods, grouping all steps chronologically under each test case in the report:
+
+```php
+it('completes multi-step checkout', function () {
+    $page = visit('/checkout');
+
+    $page->screenshot(filename: '01-cart-summary')
+        ->fill('promo_code', 'SAVE10')
+        ->click('Apply')
+        ->screenshotElement('#totals', '02-discount-applied')
+        ->click('Place Order');
+});
+```
+
+> [!TIP]
+> Pass a distinct `filename:` for each mid-test capture within the same test so Pest does not overwrite earlier files before the test finishes. Capture behavior can be customized in `config/rubberstamp.php` via `capture_end_of_test_snapshot` and `embed_mid_test_screenshots`.
+
 ---
 
 ### Standalone Documentation Compiler (`rubberstamp:document`)

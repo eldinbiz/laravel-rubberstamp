@@ -1,5 +1,16 @@
 # Release Notes
 
+## [v0.5.0](https://github.com/eldinbiz/laravel-rubberstamp/compare/v0.4.5...v0.5.0) - 2026-12-18
+
+### Added
+- **Mid-Test Pest Screenshot Capture & Archival**: Automatically detects and isolates native Pest `$page->screenshot()` and `$page->screenshotElement()` captures during each browser test via `beforeEach` baseline diffing and `afterEach` archival in `BrowserSnapshotManager`, preventing cross-test filename collisions and preserving step metadata under `.rubberstamp-captures/`.
+- **Chronological Grouped Visual Evidence**: Updated `CorporateReportGenerator`, `PestLogParser`, and report Blade views (`cases.blade.php`, `screenshots.blade.php`, `styles.blade.php`) to group all mid-test and final snapshots per test case under `#evidence-{case_id}` with sequential step badges (`STEP 1`, `STEP 2`, `FINAL SNAPSHOT`) and Section 4 evidence counts (`📷 (N)`).
+- **Configurable Capture Behavior**: Added `capture_end_of_test_snapshot` (`RUBBERSTAMP_CAPTURE_END_OF_TEST_SNAPSHOT`) and `embed_mid_test_screenshots` (`RUBBERSTAMP_EMBED_MID_TEST_SCREENSHOTS`) options to `config/rubberstamp.php`.
+
+### Fixed
+- **Root-Level Fallback Suite Attribution**: Prevented `PestLogParser` from turning the run directory name into a synthetic `.php` suite path when parsing untracked root-level PNG files.
+- **Duplicate Sync & Internal Artifacts**: Replaced blind post-run `tests/Browser/Screenshots` copying in `TestBrowserCommand` with `syncUntrackedScreenshots()`, avoiding duplicate embeds and excluding `ImageDiffView/`, `Sliders/`, and `.rubberstamp-captures/`.
+
 ## [v0.4.0](https://github.com/eldinbiz/laravel-rubberstamp/compare/v0.3.1...v0.4.0) - 2026-10-14
 
 ### Added

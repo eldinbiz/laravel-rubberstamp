@@ -8,7 +8,11 @@ use Eldinbiz\RubberStamp\Console\Concerns\InteractsWithRubberStampOptions;
 use Eldinbiz\RubberStamp\Support\AuditMetadataResolver;
 use Eldinbiz\RubberStamp\Support\BrowserEnvironmentDoctor;
 use Eldinbiz\RubberStamp\Support\BrowserProcessSanitizer;
+use FilesystemIterator;
 use Illuminate\Console\Command;
+use RecursiveDirectoryIterator;
+use RecursiveIteratorIterator;
+use SplFileInfo;
 use Symfony\Component\Console\Terminal;
 use Symfony\Component\Process\Process;
 use Throwable;
@@ -233,9 +237,18 @@ final class TestBrowserCommand extends Command
         $this->ensureDirectoryExists(base_path($resultsDir));
         $this->ensureDirectoryExists(base_path($runSnapshotDir));
 
+        $captureEndOfTest = (bool) config('rubberstamp.capture_end_of_test_snapshot', true) ? '1' : '0';
+        $embedMidTest = (bool) config('rubberstamp.embed_mid_test_screenshots', true) ? '1' : '0';
+
         putenv('BROWSER_SNAPSHOT_DIR='.base_path($runSnapshotDir));
+        putenv("RUBBERSTAMP_CAPTURE_END_OF_TEST={$captureEndOfTest}");
+        putenv("RUBBERSTAMP_EMBED_MID_TEST={$embedMidTest}");
         $_ENV['BROWSER_SNAPSHOT_DIR'] = base_path($runSnapshotDir);
+        $_ENV['RUBBERSTAMP_CAPTURE_END_OF_TEST'] = $captureEndOfTest;
+        $_ENV['RUBBERSTAMP_EMBED_MID_TEST'] = $embedMidTest;
         $_SERVER['BROWSER_SNAPSHOT_DIR'] = base_path($runSnapshotDir);
+        $_SERVER['RUBBERSTAMP_CAPTURE_END_OF_TEST'] = $captureEndOfTest;
+        $_SERVER['RUBBERSTAMP_EMBED_MID_TEST'] = $embedMidTest;
 
         $configuredChromium = (string) config('rubberstamp.chromium_binary') ?: null;
         $envChromium = getenv('PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH') ?: null;
@@ -346,8 +359,14 @@ final class TestBrowserCommand extends Command
             $this->clearEnv();
 
             putenv('BROWSER_SNAPSHOT_DIR='.base_path($runSnapshotDir));
+            putenv("RUBBERSTAMP_CAPTURE_END_OF_TEST={$captureEndOfTest}");
+            putenv("RUBBERSTAMP_EMBED_MID_TEST={$embedMidTest}");
             $_ENV['BROWSER_SNAPSHOT_DIR'] = base_path($runSnapshotDir);
+            $_ENV['RUBBERSTAMP_CAPTURE_END_OF_TEST'] = $captureEndOfTest;
+            $_ENV['RUBBERSTAMP_EMBED_MID_TEST'] = $embedMidTest;
             $_SERVER['BROWSER_SNAPSHOT_DIR'] = base_path($runSnapshotDir);
+            $_SERVER['RUBBERSTAMP_CAPTURE_END_OF_TEST'] = $captureEndOfTest;
+            $_SERVER['RUBBERSTAMP_EMBED_MID_TEST'] = $embedMidTest;
 
             if ($chromiumPath !== null) {
                 putenv("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH={$chromiumPath}");
@@ -695,7 +714,7 @@ final class TestBrowserCommand extends Command
             }
 
             $screenshotsSource = base_path('tests'.DIRECTORY_SEPARATOR.'Browser'.DIRECTORY_SEPARATOR.'Screenshots');
-            $this->copyDirectoryContents($screenshotsSource, base_path($runSnapshotDir));
+            $this->syncUntrackedScreenshots($screenshotsSource, base_path($runSnapshotDir));
 
             $this->generateAndRenderReport(
                 $runName,
@@ -891,35 +910,113 @@ final class TestBrowserCommand extends Command
     }
 
     /**
-     * Copy contents of source directory into target directory.
+     * Sync untracked PNG screenshots from source into target while ignoring diff views, sliders, and already-manifested captures.
      */
-    private function copyDirectoryContents(string $source, string $target): void
+    private function syncUntrackedScreenshots(string $source, string $target): void
     {
         if (! is_dir($source)) {
             return;
         }
 
-        $this->ensureDirectoryExists($target);
-
-        $items = scandir($source);
-
-        if ($items === false) {
+        if (! (bool) config('rubberstamp.embed_mid_test_screenshots', true)) {
             return;
         }
 
-        foreach ($items as $item) {
-            if ($item === '.' || $item === '..') {
+        $this->ensureDirectoryExists($target);
+
+        $archivedSources = $this->loadArchivedSourceHashes($target);
+        $normalizedSource = rtrim(str_replace('\\', '/', $source), '/');
+
+        $iterator = new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator($source, FilesystemIterator::SKIP_DOTS),
+            RecursiveIteratorIterator::LEAVES_ONLY,
+        );
+
+        /** @var SplFileInfo $item */
+        foreach ($iterator as $item) {
+            if (! $item->isFile() || strtolower($item->getExtension()) !== 'png') {
                 continue;
             }
 
-            $srcPath = $source.DIRECTORY_SEPARATOR.$item;
-            $dstPath = $target.DIRECTORY_SEPARATOR.$item;
+            $srcPath = $item->getPathname();
+            $normalizedPath = str_replace('\\', '/', $srcPath);
+            $relPath = str_starts_with($normalizedPath, $normalizedSource.'/')
+                ? substr($normalizedPath, strlen($normalizedSource) + 1)
+                : $item->getFilename();
 
-            if (is_dir($srcPath)) {
-                $this->copyDirectoryContents($srcPath, $dstPath);
-            } else {
-                @copy($srcPath, $dstPath);
+            if (
+                str_starts_with($relPath, 'ImageDiffView/')
+                || str_starts_with($relPath, 'Sliders/')
+                || str_starts_with($relPath, '.rubberstamp-captures/')
+            ) {
+                continue;
+            }
+
+            $sha1 = @hash_file('sha256', $srcPath);
+
+            if (is_string($sha1) && isset($archivedSources[$relPath][$sha1])) {
+                continue;
+            }
+
+            $dstPath = $target.DIRECTORY_SEPARATOR.str_replace('/', DIRECTORY_SEPARATOR, $relPath);
+
+            if (file_exists($dstPath)) {
+                continue;
+            }
+
+            $this->ensureDirectoryExists(dirname($dstPath));
+            @copy($srcPath, $dstPath);
+        }
+    }
+
+    /**
+     * Load source_relative_path => [sha1 => true] map from .rubberstamp-captures manifests.
+     *
+     * @return array<string, array<string, bool>>
+     */
+    private function loadArchivedSourceHashes(string $target): array
+    {
+        $manifestDir = rtrim($target, '/\\').DIRECTORY_SEPARATOR.'.rubberstamp-captures';
+
+        if (! is_dir($manifestDir)) {
+            return [];
+        }
+
+        $files = glob($manifestDir.DIRECTORY_SEPARATOR.'*.json');
+
+        if (! is_array($files)) {
+            return [];
+        }
+
+        $hashes = [];
+
+        foreach ($files as $file) {
+            $raw = @file_get_contents($file);
+
+            if (! is_string($raw) || $raw === '') {
+                continue;
+            }
+
+            $decoded = json_decode($raw, true);
+
+            if (! is_array($decoded) || ! isset($decoded['screenshots']) || ! is_array($decoded['screenshots'])) {
+                continue;
+            }
+
+            foreach ($decoded['screenshots'] as $entry) {
+                if (! is_array($entry)) {
+                    continue;
+                }
+
+                $sourceRel = $entry['source_relative_path'] ?? null;
+                $sourceSha1 = $entry['source_sha1'] ?? null;
+
+                if (is_string($sourceRel) && $sourceRel !== '' && is_string($sourceSha1) && $sourceSha1 !== '') {
+                    $hashes[str_replace('\\', '/', $sourceRel)][$sourceSha1] = true;
+                }
             }
         }
+
+        return $hashes;
     }
 }

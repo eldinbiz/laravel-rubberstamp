@@ -31,7 +31,10 @@
                         @endif
 
                         @if ($hasEvidence && $caseId !== '')
-                            <a href="#evidence-{{ $caseIdLower }}" class="case-evidence-link" title="Jump to visual snapshot evidence"><code class="case-id" style="cursor: pointer;">{{ $caseId }} <span style="font-size: 10px;">📷</span></code></a>
+                            @php
+                                $evidenceCount = (int) ($case['evidence_count'] ?? 1);
+                            @endphp
+                            <a href="#evidence-{{ $caseIdLower }}" class="case-evidence-link" title="Jump to visual snapshot evidence"><code class="case-id" style="cursor: pointer;">{{ $caseId }} <span style="font-size: 10px;">@if ($evidenceCount > 1)📷 ({{ $evidenceCount }})@else📷@endif</span></code></a>
                             <a href="#evidence-{{ $caseIdLower }}" style="margin-left: 8px; font-weight: 500; color: inherit; text-decoration: none;" title="Jump to visual snapshot evidence">{{ $caseName }}</a>
                         @else
                             @if ($caseId !== '')

@@ -290,6 +290,57 @@
         display: block;
     }
 
+    .badge-evidence {
+        background-color: #e0f2fe;
+        color: #0369a1;
+    }
+
+    .badge-step {
+        background-color: #e2e8f0;
+        color: #334155;
+    }
+
+    .badge-final {
+        background-color: #dcfce7;
+        color: #15803d;
+    }
+
+    .screenshot-steps {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        margin-top: 8px;
+    }
+
+    .screenshot-step {
+        border: 1px solid var(--border-light);
+        border-radius: 5px;
+        padding: 10px;
+        background: #ffffff;
+    }
+
+    .screenshot-step-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 8px;
+        font-size: 12px;
+    }
+
+    .screenshot-step-title {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-weight: 600;
+        color: var(--primary);
+    }
+
+    .screenshot-step-file {
+        font-size: 11px;
+        color: var(--text-muted);
+    }
+
     .signoff-section {
         margin-top: 30px;
         page-break-inside: avoid;
@@ -347,7 +398,7 @@
             max-width: 100%;
         }
 
-        .signoff-section, .suite-box, .screenshot-item {
+        .signoff-section, .suite-box, .screenshot-step, .screenshot-item-single {
             page-break-inside: avoid;
         }
     }
